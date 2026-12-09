@@ -2,10 +2,11 @@
 
     upc_id            master_upc_project    upc = upc                                                 -> id
     survey_source_id  master_survey_system  source_system ('NSV') = system_code                       -> id
-    survey_id         survey_data_map       upc + phase + cycle = upc + phase + cycle                 -> survey_schedule_id
-                                            (survey_date / defect_detected_on not used). Several ids for one
-                                            upc + phase + cycle: SURVEY_ID_FALLBACK (.env) -> wfm_survey_schedule
-                                            (common/db_ids.survey_id_lookup), else no survey_id
+    survey_id         wfm_survey_schedule   upc + phase + cycle = upc + survey_phase + survey_cycle,
+                                            current_status 'Survey Final Approved'                    -> id
+                                            (survey_date / defect_detected_on not used; survey_data_map not read).
+                                            Several such ids for one upc + phase + cycle -> no survey_id
+                                            (common/db_ids.survey_id_lookup)
     id                random uuid4 per row (set when the survey's rows are appended)
 created_at / updated_at are set when the rows are appended (ris_trends/append.py).
 
@@ -23,7 +24,7 @@ from ris_kpi.common.keys import to_str_id as text_id, upc_slash
 
 log = logging.getLogger(__name__)
 
-ID_DB_TABLES = ["master_upc_project", "master_survey_system", "survey_data_map"]
+ID_DB_TABLES = ["master_upc_project", "master_survey_system", "wfm_survey_schedule"]
 SURVEY_KEYS = ["upc", "phase", "cycle", "defect_detected_on"]
 
 
@@ -47,16 +48,15 @@ def _join(df, lookup, keys, id_col, label_cols):
     return out
 
 
-def id_db_tables(survey_id_fallback):
-    """DB tables add_db_ids needs (wfm_survey_schedule only with SURVEY_ID_FALLBACK)."""
-    return ID_DB_TABLES + (["wfm_survey_schedule"] if survey_id_fallback else [])
+def id_db_tables():
+    """DB tables add_db_ids needs."""
+    return list(ID_DB_TABLES)
 
 
-def add_db_ids(df, db_tables, survey_id_fallback=False):
+def add_db_ids(df, db_tables):
     """df + upc_id / survey_source_id / survey_id / id (uuid4 per row).
-    survey_id_fallback: SURVEY_ID_FALLBACK (.env), see common/db_ids.survey_id_lookup."""
+    survey_id: from wfm_survey_schedule, see common/db_ids.survey_id_lookup."""
     upc_table, survey_system_table = db_tables["master_upc_project"], db_tables["master_survey_system"]
-    survey_map_table = db_tables["survey_data_map"]
     df = df.copy()
     # Normalised join keys (temporary)
     df["_upc"] = upc_slash(df["upc"])
@@ -73,8 +73,8 @@ def add_db_ids(df, db_tables, survey_id_fallback=False):
                  .dropna(subset=["_src"]), ["_src"], "master_survey_system")
     df = _join(df, src, ["_src"], "survey_source_id", ["source_system"])
 
-    # survey_id on upc + phase + cycle (no date); several ids -> SURVEY_ID_FALLBACK (common/db_ids.py)
-    survey = survey_id_lookup(survey_map_table, db_tables.get("wfm_survey_schedule"), survey_id_fallback)
+    # survey_id on upc + phase + cycle (no date): wfm_survey_schedule 'Survey Final Approved' (common/db_ids.py)
+    survey = survey_id_lookup(db_tables["wfm_survey_schedule"])
     df = _join(df, survey, SURVEY_ID_KEYS, "survey_id", SURVEY_KEYS)
 
     df["id"] = [str(uuid.uuid4()) for _ in range(len(df))]

@@ -37,7 +37,7 @@ def test_update_without_saved_table_is_open(monkeypatch, tmp_path):
 
 
 def test_rows_kept_without_survey_ids_but_not_without_upc_id():
-    """master_survey_system / survey_data_map without a match (e.g. empty PROD export): the ris_view_data rows are
+    """master_survey_system / wfm_survey_schedule without a match (e.g. empty PROD export): the ris_view_data rows are
     still created with an empty survey_id / survey_source_id. upc_id stays required (UPC lengths): a UPC not in
     master_upc_project is filtered out, and a row without upc_id is dropped."""
     import pandas as pd

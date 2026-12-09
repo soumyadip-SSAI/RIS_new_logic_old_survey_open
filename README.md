@@ -9,6 +9,10 @@
 > lengths: UPCs not in `master_upc_project` are left out), `KEEP_ROWS_WITHOUT_DEFECT_TYPE_ID=True`,
 > `KEEP_ROWS_WITHOUT_SURVEY_ID=True`, `KEEP_ROWS_WITHOUT_SURVEY_SOURCE_ID=True`: rows are created with the empty ids.
 > Rows with empty ids cannot be pushed to columns that must not be NULL.
+> **`survey_id` from `wfm_survey_schedule`:** the `id` of the row with the same `upc` + `survey_phase` + `survey_cycle`
+> and `current_status` 'Survey Final Approved' (case / spaces ignored). `survey_data_map` is not read and
+> `SURVEY_ID_FALLBACK` is gone (a value left in `.env` is only reported). Several approved ids for one survey: `survey_id`
+> left empty (logged).
 
 Gold for the surveys already processed into silver, run by hand (no cron), **one survey at a time**:
 
@@ -45,7 +49,7 @@ to S3. The KPI logic comes from `RIS_View_new_logic_modular` / `RIS_Trends_new_l
 
 | | S3 location | Contents |
 |---|---|---|
-| in | `NSV/DHMS/DIC_Staging/Latest/` | DB tables from the DB export job: `dlm_defect_case`, `udm_defect_reference` (statuses), `master_upc_project`, `master_survey_system`, `survey_data_map`, `master_defect_type` (UPC filter, UPC lengths, DB id columns), `ris_view_kpi` / `ris_trends_kpi` (sync-db-ids) |
+| in | `NSV/DHMS/DIC_Staging/Latest/` | DB tables from the DB export job: `dlm_defect_case`, `udm_defect_reference` (statuses), `master_upc_project`, `master_survey_system`, `wfm_survey_schedule`, `master_defect_type` (UPC filter, UPC lengths, DB id columns), `ris_view_kpi` / `ris_trends_kpi` (sync-db-ids) |
 | in | `DHMS/NSV/Silver/` | silver tables (parquet), one folder per survey: `Zone=/Phase=/Cycle=/UPC=/dlm_kpi_new/` |
 | out | `DHMS/NSV/Gold/Processed_surveys/Zone=/Phase=/Cycle=/UPC=/` | one folder per survey, every output table (see below) |
 | out | `DHMS/NSV/Gold/Processed_surveys/logs/<UPC>_P<phase>_C<cycle>_<zone>/` | one folder per survey, one log file per run (see [Run logs](#run-logs)) |
@@ -200,8 +204,8 @@ ris-kpi sync-db-ids                 # copy them and save (same survey options as
 |---|---|---|
 | `ris_view` 1. `silver-status` | the 5 status tables (silver), silver status of this run, `dlm_defect_case` / `udm_defect_reference` (UPDATE only) | `master_roughness_parent`, `master_rutting_parent`, `master_ravelling`, `master_pothole`, `master_cracking_as_per_ca` (+ status columns) |
 | `ris_view` 2. `intermediate` | silver `*_as_per_ca` / `*_child_10m` / `master_cracking_10m`, silver status of this run (parent breach flags, statuses), `master_upc_project` | `intermediate_10m_data.csv` |
-| `ris_view` 3. `view` | silver status of this run (counts), `intermediate_10m_data` of this run (lengths), `master_upc_project`, `master_survey_system`, `survey_data_map`, `master_defect_type` | `ris_view_data.csv` |
-| `ris_trends` | silver `master_roughness_parent` / `master_rutting_parent`, `master_upc_project`, `master_survey_system`, `survey_data_map` | `ris_trends_data.csv` |
+| `ris_view` 3. `view` | silver status of this run (counts), `intermediate_10m_data` of this run (lengths), `master_upc_project`, `master_survey_system`, `wfm_survey_schedule`, `master_defect_type` | `ris_view_data.csv` |
+| `ris_trends` | silver `master_roughness_parent` / `master_rutting_parent`, `master_upc_project`, `master_survey_system`, `wfm_survey_schedule` | `ris_trends_data.csv` |
 
 ### 1. Silver status (`ris_view/status.py`)
 - **Lookup:**
@@ -252,7 +256,7 @@ One row per survey, defect type (plus `Total`), pavement group and status (`open
   |---|---|---|
   | `upc_id` | `master_upc_project` | upc → `id` |
   | `survey_source_id` | `master_survey_system` | source_system (`NSV`) = `system_code` → `id` |
-  | `survey_id` | `survey_data_map` | upc + phase + cycle + defect_detected_on = `survey_date` → `survey_schedule_id` |
+  | `survey_id` | `wfm_survey_schedule` | upc + phase + cycle = `upc` + `survey_phase` + `survey_cycle`, `current_status` 'Survey Final Approved' → `id` |
   | `defect_type_id` | `master_defect_type` | survey_system + asset_type + defect_name (as before; Rutting `PAVEMENT`, else `Flexible Pavement`; `Total`: none) |
   | `id` | — | a random uuid4 per row, set on INSERT and kept by UPDATE runs |
 
@@ -315,7 +319,7 @@ place with the same names.
   keeps its ids, so the push updates those rows instead of inserting them a second time. The DB sync runs after it
   and wins.
 - **Old surveys without a `survey_id`** (`KEEP_ROWS_WITHOUT_SURVEY_ID=True`):
-  - `ris-kpi run` keeps the rows of a survey with no `survey_id` in the DB (`survey_data_map` / `wfm_survey_schedule`), with `survey_id` empty. Rows without `upc_id` / `survey_source_id` follow their own settings.
+  - `ris-kpi run` keeps the rows of a survey with no 'Survey Final Approved' row in `wfm_survey_schedule`, with `survey_id` empty. Rows without `upc_id` / `survey_source_id` follow their own settings.
   - The push writes the empty `survey_id` as NULL. A dummy id is not possible: in the DB `survey_id` is a `uuid` with a foreign key to `wfm_survey_schedule`.
   - sync-db-ids matches an empty `survey_id` with the DB's NULL, so after the first push these rows are found again on the other key columns and later pushes update them.
 
